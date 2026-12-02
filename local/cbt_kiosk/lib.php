@@ -133,14 +133,11 @@ function local_cbt_kiosk_after_config(): void {
              JOIN {modules} m ON m.id = cm.module AND m.name = 'quiz'
              WHERE q.password IS NOT NULL AND q.password != ''
              AND cm.visible = 1
-             ORDER BY q.timemodified DESC",
-            null, 0, 1
+             ORDER BY q.timemodified DESC"
         );
-        $active_quiz = !empty($active_quizzes) ? reset($active_quizzes) : null;
 
-        if ($active_quiz) {
-            $is_enrolled = is_enrolled(\context_course::instance($active_quiz->course), $USER->id, '', true);
-            if ($is_enrolled) {
+        foreach ($active_quizzes as $active_quiz) {
+            if (is_enrolled(\context_course::instance($active_quiz->course), $USER->id, '', true)) {
                 $url = new \moodle_url('/mod/quiz/view.php', ['id' => $active_quiz->cmid]);
                 redirect($url);
             }
