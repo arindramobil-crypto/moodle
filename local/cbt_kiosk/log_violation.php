@@ -70,9 +70,11 @@ if ($action === 'unlocked') {
         ? local_cbt_kiosk_get_proctor_pin()
         : 'PROKTOR123';
 
-    // Daftar PIN yang sah (custom PIN + fallback darurat proktor)
-    $validPins = [$customPin, 'PROKTOR123', 'CBT2026', '123456'];
-    $validPins = array_unique(array_filter(array_map('strtoupper', array_map('trim', $validPins))));
+    // Gunakan PIN aktif terbaru dari pengaturan Pengawas (jika belum diset, fallback ke PROKTOR123)
+    $validPins = [$customPin];
+    $validPins = array_values(array_filter(array_map('strtoupper', array_map('trim', $validPins)), function($v) {
+        return $v !== '';
+    }));
 
     $enteredPin = strtoupper(trim((string)$pin));
 
@@ -82,8 +84,8 @@ if ($action === 'unlocked') {
             $quiz = $DB->get_record('quiz', ['id' => $quizid], 'id, password');
             if ($quiz && !empty($quiz->password)) {
                 $quizToken = strtoupper(trim((string)$quiz->password));
-                // Tolak jika yang dimasukkan adalah token kuis dan bukan PIN proctor
-                if ($enteredPin === $quizToken && !in_array($enteredPin, [$customPin, '123456', 'PROKTOR123'], true)) {
+                // Tolak jika yang dimasukkan adalah token kuis dan bukan PIN proctor aktif
+                if ($enteredPin === $quizToken && !in_array($enteredPin, $validPins, true)) {
                     echo json_encode([
                         'status'  => 'error',
                         'message' => 'Token soal tidak dapat digunakan untuk membuka kunci! Silakan minta Pengawas memasukkan PIN Pengawas.'

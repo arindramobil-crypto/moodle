@@ -740,8 +740,9 @@ HTML;
  * @return string
  */
 function local_cbt_kiosk_render_anticheat(int $quizid, int $attemptid, string $proctorPin = 'PROKTOR123', bool $isPrivileged = false, int $serverViolations = 0, bool $serverIsLocked = false): string {
-    global $USER;
+    global $USER, $CFG;
     $safeProctorPin = htmlspecialchars(strtoupper(trim($proctorPin)), ENT_QUOTES, 'UTF-8');
+    $safeWwwroot = htmlspecialchars(rtrim((string)($CFG->wwwroot ?? ''), '/'), ENT_QUOTES, 'UTF-8');
     $privilegedFlag = $isPrivileged ? 'true' : 'false';
     $serverLockedFlag = $serverIsLocked ? 'true' : 'false';
 
@@ -1084,6 +1085,7 @@ input, textarea, select, [contenteditable="true"] {
     var currentQuizId    = {$quizid};
     var currentAttemptId = {$attemptid};
     var masterProctorPin = '{$safeProctorPin}';
+    var kioskBaseUrl     = '{$safeWwwroot}/local/cbt_kiosk';
     var isPrivileged     = {$privilegedFlag};
     var serverViolations = {$serverViolations};
     var serverIsLocked   = {$serverLockedFlag};
@@ -1312,8 +1314,7 @@ input, textarea, select, [contenteditable="true"] {
     // Kirim catatan audit log pelanggaran ke server secara asinkron
     function sendLogToServer(action, count, reason, pin) {
         try {
-            var www = (window.M && window.M.cfg && window.M.cfg.wwwroot) ? window.M.cfg.wwwroot : '';
-            var logUrl = www + '/local/cbt_kiosk/log_violation.php';
+            var logUrl = kioskBaseUrl + '/log_violation.php';
             var payload = {
                 action: action,
                 violation_count: count,
@@ -1325,6 +1326,8 @@ input, textarea, select, [contenteditable="true"] {
             if (window.fetch) {
                 fetch(logUrl, {
                     method: 'POST',
+                    credentials: 'same-origin',
+                    cache: 'no-store',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 }).catch(function() {});
@@ -1342,10 +1345,9 @@ input, textarea, select, [contenteditable="true"] {
                 stopRemoteUnlockPoll();
                 return;
             }
-            var www = (window.M && window.M.cfg && window.M.cfg.wwwroot) ? window.M.cfg.wwwroot : '';
-            var url = www + '/local/cbt_kiosk/check_status.php?quizid=' + currentQuizId + '&t=' + Date.now();
+            var url = kioskBaseUrl + '/check_status.php?quizid=' + currentQuizId + '&t=' + Date.now();
             if (window.fetch) {
-                fetch(url)
+                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
                     .then(function(res) { return res.json(); })
                     .then(function(data) {
                         if (data && data.status === 'ok' && data.locked === false) {
@@ -1365,7 +1367,7 @@ input, textarea, select, [contenteditable="true"] {
         }
     }
 
-    function lockExam() {
+    function lockExam(skipLog) {
         isLocked = true;
         sessionStorage.setItem(STORAGE_LOCKED, 'true');
         if (warnModal) warnModal.style.display = 'none';
@@ -1376,7 +1378,9 @@ input, textarea, select, [contenteditable="true"] {
         document.body.classList.add('cbt-exam-locked');
         updateBadge();
         playBeep();
-        sendLogToServer('locked', MAX_VIOLATIONS, 'Ujian terkunci otomatis (3x pelanggaran tab/aplikasi)');
+        if (!skipLog) {
+            sendLogToServer('locked', MAX_VIOLATIONS, 'Ujian terkunci otomatis (3x pelanggaran tab/aplikasi)');
+        }
         startRemoteUnlockPoll();
         if (pinInput) {
             pinInput.value = '';
@@ -1429,7 +1433,7 @@ input, textarea, select, [contenteditable="true"] {
 
     // Check state on load
     if (isLocked || currentViolations >= MAX_VIOLATIONS) {
-        lockExam();
+        lockExam(true);
     } else {
         updateBadge();
     }
@@ -1512,40 +1516,36 @@ input, textarea, select, [contenteditable="true"] {
             return;
         }
 
-        // Daftar PIN Pengawas yang sah (Master PIN)
-        var validPins = ['PROKTOR123', 'CBT2026', '123456'];
-        if (masterProctorPin && masterProctorPin.length > 0) {
-            var normPin = masterProctorPin.toUpperCase();
-            if (validPins.indexOf(normPin) === -1) {
-                validPins.push(normPin);
-            }
-        }
-
-        // CATATAN PENTING: Token soal TIDAK DIIZINKAN untuk membuka kunci!
-        // Siswa tidak bisa menggunakan token kuis untuk membuka layar sendiri.
-
-        var isCorrect = validPins.indexOf(entered) !== -1;
-
-        if (isCorrect) {
-            sendLogToServer('unlocked', MAX_VIOLATIONS, 'Ujian dibuka kembali oleh Pengawas (PIN)', entered);
-            unlockSuccess('Ujian berhasil dibuka kembali oleh Pengawas. Harap fokus!');
-        } else {
-            // Verifikasi lanjutan ke server (siapa tahu ada PIN kustom terbaru di DB)
-            verifyUnlockWithServer(entered);
-        }
+        // Selalu verifikasi PIN ke server terlebih dahulu agar perubahan PIN terbaru dari Dashboard langsung berlaku!
+        verifyUnlockWithServer(entered);
     }
 
     function verifyUnlockWithServer(entered) {
-        var www = (window.M && window.M.cfg && window.M.cfg.wwwroot) ? window.M.cfg.wwwroot : '';
-        var logUrl = www + '/local/cbt_kiosk/log_violation.php';
+        var logUrl = kioskBaseUrl + '/log_violation.php';
 
         if (!window.fetch) {
-            showUnlockError('PIN Pengawas salah! Token soal tidak dapat digunakan untuk membuka kunci.');
+            if (masterProctorPin && entered === masterProctorPin.toUpperCase()) {
+                sendLogToServer('unlocked', MAX_VIOLATIONS, 'Ujian dibuka kembali oleh Pengawas (PIN)', entered);
+                unlockSuccess('Ujian berhasil dibuka kembali oleh Pengawas. Harap fokus!');
+            } else {
+                showUnlockError('PIN Pengawas salah! Token soal tidak dapat digunakan untuk membuka kunci.');
+            }
             return;
+        }
+
+        var origBtnHtml = unlockBtn ? unlockBtn.innerHTML : '';
+        if (unlockBtn) {
+            unlockBtn.disabled = true;
+            unlockBtn.innerHTML = '⏳ Memeriksa PIN...';
+        }
+        if (unlockErr) {
+            unlockErr.style.display = 'none';
         }
 
         fetch(logUrl, {
             method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 action: 'unlocked',
@@ -1563,7 +1563,17 @@ input, textarea, select, [contenteditable="true"] {
                 showUnlockError((data && data.message) ? data.message : 'PIN Pengawas salah! Token soal tidak dapat digunakan untuk membuka kunci.');
             }
         }).catch(function() {
-            showUnlockError('PIN Pengawas salah! Token soal tidak dapat digunakan untuk membuka kunci.');
+            // Offline fallback hanya jika koneksi ke server gagal total
+            if (masterProctorPin && entered === masterProctorPin.toUpperCase()) {
+                unlockSuccess('Ujian berhasil dibuka kembali oleh Pengawas.');
+            } else {
+                showUnlockError('Gagal memeriksa PIN ke server. Periksa koneksi jaringan atau coba lagi.');
+            }
+        }).finally(function() {
+            if (unlockBtn) {
+                unlockBtn.disabled = false;
+                unlockBtn.innerHTML = origBtnHtml;
+            }
         });
     }
 
