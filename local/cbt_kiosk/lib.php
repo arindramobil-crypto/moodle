@@ -52,6 +52,9 @@ function local_cbt_kiosk_after_config(): void {
     if ($moodle_root && $script && strpos($script, $moodle_root) === 0) {
         $rel = str_replace('\\', '/', substr($script, strlen($moodle_root)));
     }
+    if ($rel === '' && !empty($_SERVER['SCRIPT_NAME'])) {
+        $rel = str_replace('\\', '/', $_SERVER['SCRIPT_NAME']);
+    }
 
     foreach ($always_allowed_patterns as $pattern) {
         if (strpos($rel, $pattern) !== false) {
@@ -226,6 +229,11 @@ function local_cbt_kiosk_get_min_finish_minutes(): int {
 function local_cbt_kiosk_before_footer(): string {
     global $PAGE, $USER, $DB;
 
+    static $already_rendered = false;
+    if ($already_rendered) {
+        return '';
+    }
+
     // Detect if we are on quiz attempt or summary page
     $pagetype = '';
     try {
@@ -329,6 +337,7 @@ function local_cbt_kiosk_before_footer(): string {
     $proctorPin = local_cbt_kiosk_get_proctor_pin();
 
     $output = local_cbt_kiosk_render_anticheat($quizid, $attemptid, $proctorPin, $isPrivileged, $serverViolations, $serverIsLocked);
+    $already_rendered = true;
 
     // Kunci Waktu Minimal Pengerjaan (Khusus siswa sesungguhnya, bukan pratinjau guru/admin)
     if (!$isPrivileged && $attemptid > 0) {
