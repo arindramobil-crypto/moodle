@@ -23,7 +23,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026120301;
+$plugin->version   = 2026120302;
 $plugin->requires  = 2022041900; // Moodle 4.0 minimum
 $plugin->component = 'local_cbt_kiosk';
 $plugin->maturity  = MATURITY_STABLE;

@@ -23,6 +23,12 @@ defined('MOODLE_INTERNAL') || die();
 function local_cbt_kiosk_after_config(): void {
     global $USER, $CFG, $DB;
 
+    static $already_ran = false;
+    if ($already_ran) {
+        return;
+    }
+    $already_ran = true;
+
     // Only enforce for authenticated, non-admin, non-guest users
     if (!isloggedin() || isguestuser() || is_siteadmin()) {
         return;
