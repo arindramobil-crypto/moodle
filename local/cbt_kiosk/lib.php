@@ -226,6 +226,49 @@ function local_cbt_kiosk_get_min_finish_minutes(): int {
 }
 
 /**
+ * Dapatkan konfigurasi watermark anti-foto langsung dari mdl_config_plugins.
+ *
+ * @return array{enabled:bool,label:string,opacity:float,color:string}
+ */
+function local_cbt_kiosk_get_watermark_config(): array {
+    global $DB;
+
+    $defaults = [
+        'enabled' => true,
+        'label'   => 'SMKN 1 KEMLAGI',
+        'opacity' => 0.22,
+        'color'   => '#dc2626',
+    ];
+
+    try {
+        $rows = $DB->get_records_select(
+            'config_plugins',
+            "plugin = :plugin AND name IN ('watermark_enabled','watermark_label','watermark_opacity','watermark_color')",
+            ['plugin' => 'local_cbt_kiosk']
+        );
+        $map = [];
+        foreach ($rows as $row) {
+            $map[$row->name] = (string)$row->value;
+        }
+        if (isset($map['watermark_enabled'])) {
+            $defaults['enabled'] = ($map['watermark_enabled'] === '1');
+        }
+        if (isset($map['watermark_label']) && trim($map['watermark_label']) !== '') {
+            $defaults['label'] = trim($map['watermark_label']);
+        }
+        if (isset($map['watermark_opacity']) && is_numeric($map['watermark_opacity'])) {
+            $pct = max(5, min(60, (int)$map['watermark_opacity']));
+            $defaults['opacity'] = round($pct / 100, 2);
+        }
+        if (isset($map['watermark_color']) && preg_match('/^#[0-9a-fA-F]{6}$/', trim($map['watermark_color']))) {
+            $defaults['color'] = trim($map['watermark_color']);
+        }
+    } catch (\Throwable $e) {}
+
+    return $defaults;
+}
+
+/**
  * Hook before_footer: Injects anti-cheat tab-lockdown on quiz attempt pages.
  * Detects tab switching, minimizes, app blurring, and locks the quiz after 3 violations.
  * Fully optimized for both desktop and mobile phone (HP) browsers.
@@ -762,6 +805,13 @@ function local_cbt_kiosk_render_anticheat(int $quizid, int $attemptid, string $p
     $serverLockedFlag = $serverIsLocked ? 'true' : 'false';
 
     // Data Siswa & Jaringan untuk Watermark Anti-Foto & Anti-AI
+    $wmCfg = local_cbt_kiosk_get_watermark_config();
+    $wmEnabled = $wmCfg['enabled'];
+    $wmSchool  = htmlspecialchars($wmCfg['label'], ENT_QUOTES, 'UTF-8');
+    $wmColor   = htmlspecialchars($wmCfg['color'], ENT_QUOTES, 'UTF-8');
+    $wmOpacityMain = $wmCfg['opacity'];
+    $wmOpacitySub  = max(0.04, round($wmOpacityMain - 0.04, 2));
+
     $studentFullname = !empty($USER->id) ? fullname($USER) : 'Peserta Ujian';
     $studentUsername = !empty($USER->username) ? $USER->username : '';
     $studentIdNumber = !empty($USER->idnumber) ? $USER->idnumber : '';
@@ -769,28 +819,29 @@ function local_cbt_kiosk_render_anticheat(int $quizid, int $attemptid, string $p
     $clientIp = getremoteaddr();
     $timestamp = date('d/m/Y H:i');
 
-    $wmLine1 = 'SMKN 1 KEMLAGI • ' . htmlspecialchars($studentFullname, ENT_QUOTES, 'UTF-8');
+    $wmLine1 = $wmSchool . ' • ' . htmlspecialchars($studentFullname, ENT_QUOTES, 'UTF-8');
     $wmLine2 = htmlspecialchars($studentIdentifier . ' • ' . $clientIp . ' • ' . $timestamp, ENT_QUOTES, 'UTF-8');
 
-    // Pola SVG Anti-Kamera Moiré & Anti-AI Prompt Poisoning
-    // Menggunakan micro-grid garis bersilangan (sensor moiré interference)
-    // dan teks watermark tebal dengan kontras tinggi (AI OCR scrambler)
-    $svgRaw = '<svg xmlns="http://www.w3.org/2000/svg" width="380" height="220">' .
-        '<defs>' .
-          '<pattern id="moireGrid" width="6" height="6" patternUnits="userSpaceOnUse">' .
-            '<path d="M 0 0 L 6 6 M 6 0 L 0 6" fill="none" stroke="rgba(239,68,68,0.08)" stroke-width="0.8"/>' .
-          '</pattern>' .
-        '</defs>' .
-        '<rect width="100%" height="100%" fill="url(#moireGrid)"/>' .
-        '<text x="20" y="45" fill="#dc2626" fill-opacity="0.18" font-size="11.5" font-family="-apple-system,BlinkMacSystemFont,Roboto,sans-serif" font-weight="900" letter-spacing="1" transform="rotate(-20 20 45)">DOKUMEN RAHASIA • SMKN 1 KEMLAGI • DILARANG DIFOTO</text>' .
-        '<text x="20" y="110" fill="#dc2626" fill-opacity="0.22" font-size="14.5" font-family="-apple-system,BlinkMacSystemFont,Roboto,sans-serif" font-weight="900" transform="rotate(-20 20 110)">PESERTA: ' . $wmLine1 . '</text>' .
-        '<text x="20" y="175" fill="#0284c7" fill-opacity="0.20" font-size="12" font-family="monospace" font-weight="800" transform="rotate(-20 20 175)">NIS: ' . $wmLine2 . '</text>' .
-        '</svg>';
-    $svgDataUri = 'data:image/svg+xml;utf8,' . rawurlencode($svgRaw);
+    $watermarkCss = '';
+    $watermarkHtml = '';
+    if ($wmEnabled) {
+        // Pola SVG Anti-Kamera Moiré & Anti-AI Prompt Poisoning
+        // Menggunakan micro-grid garis bersilangan (sensor moiré interference)
+        // dan teks watermark tebal dengan kontras tinggi (AI OCR scrambler)
+        $svgRaw = '<svg xmlns="http://www.w3.org/2000/svg" width="380" height="220">' .
+            '<defs>' .
+              '<pattern id="moireGrid" width="6" height="6" patternUnits="userSpaceOnUse">' .
+                '<path d="M 0 0 L 6 6 M 6 0 L 0 6" fill="none" stroke="rgba(239,68,68,0.08)" stroke-width="0.8"/>' .
+              '</pattern>' .
+            '</defs>' .
+            '<rect width="100%" height="100%" fill="url(#moireGrid)"/>' .
+            '<text x="20" y="45" fill="' . $wmColor . '" fill-opacity="' . $wmOpacitySub . '" font-size="11.5" font-family="-apple-system,BlinkMacSystemFont,Roboto,sans-serif" font-weight="900" letter-spacing="1" transform="rotate(-20 20 45)">DOKUMEN RAHASIA • ' . $wmSchool . ' • DILARANG DIFOTO</text>' .
+            '<text x="20" y="110" fill="' . $wmColor . '" fill-opacity="' . $wmOpacityMain . '" font-size="14.5" font-family="-apple-system,BlinkMacSystemFont,Roboto,sans-serif" font-weight="900" transform="rotate(-20 20 110)">PESERTA: ' . $wmLine1 . '</text>' .
+            '<text x="20" y="175" fill="#0284c7" fill-opacity="' . $wmOpacitySub . '" font-size="12" font-family="monospace" font-weight="800" transform="rotate(-20 20 175)">NIS: ' . $wmLine2 . '</text>' .
+            '</svg>';
+        $svgDataUri = 'data:image/svg+xml;utf8,' . rawurlencode($svgRaw);
 
-    return <<<HTML
-<!-- ===== CBT KIOSK ANTI-CHEAT LOCKDOWN SYSTEM ===== -->
-<style>
+        $watermarkCss = <<<CSS
 /* ANTI-PHOTO & ANTI-AI WATERMARK: Cetak identitas siswa langsung di atas soal kuis Moodle */
 .que .content,
 .que .formulation {
@@ -814,6 +865,14 @@ function local_cbt_kiosk_render_anticheat(int $quizid, int $attemptid, string $p
     background-image: url('{$svgDataUri}');
     background-repeat: repeat;
 }
+CSS;
+        $watermarkHtml = '<div id="cbt-screen-watermark" aria-hidden="true"></div>';
+    }
+
+    return <<<HTML
+<!-- ===== CBT KIOSK ANTI-CHEAT LOCKDOWN SYSTEM ===== -->
+<style>
+{$watermarkCss}
 
 /* MODE PRIVASI ANTI-FOTO HP KEDUA (TOUCH-TO-REVEAL) */
 /* Soal kabur secara default. Saat disentuh/ditekan jari, teks menjadi jelas. Saat jari lepas, kembali kabur! */
@@ -1002,7 +1061,7 @@ input, textarea, select, [contenteditable="true"] {
 </style>
 
 <!-- Watermark Identitas Siswa Anti-Foto & Anti-AI (Overlay) -->
-<div id="cbt-screen-watermark" aria-hidden="true"></div>
+{$watermarkHtml}
 
 <div id="cbt-toast-container"></div>
 
