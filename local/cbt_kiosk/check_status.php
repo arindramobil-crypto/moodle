@@ -18,15 +18,48 @@ if (!isloggedin() || isguestuser()) {
 }
 
 $quizid = optional_param('quizid', 0, PARAM_INT);
+$sid    = optional_param('sid', '', PARAM_ALPHANUMEXT);
 if ($quizid <= 0) {
     echo json_encode(['status' => 'error', 'message' => 'Invalid quiz ID']);
     exit;
 }
 
+// Check single-device active session (Multi-Device / Anti-Joki)
+$multiDeviceKicked = false;
+$newIp = '';
+$newDevice = '';
+if (!empty($sid)) {
+    try {
+        $sessKey = 'sess_' . (int)$USER->id . '_' . (int)$quizid;
+        $sessJson = $DB->get_field('config_plugins', 'value', [
+            'plugin' => 'local_cbt_kiosk',
+            'name'   => $sessKey
+        ]);
+        if ($sessJson) {
+            $sessData = json_decode((string)$sessJson, true);
+            if (is_array($sessData) && !empty($sessData['sid']) && (time() - (int)($sessData['ts'] ?? 0)) < 1800) {
+                $curIp = getremoteaddr();
+                $curUaHash = md5($_SERVER['HTTP_USER_AGENT'] ?? '');
+                if ($sessData['sid'] !== $sid && (($sessData['ip'] ?? '') !== $curIp || ($sessData['ua'] ?? '') !== $curUaHash)) {
+                    $multiDeviceKicked = true;
+                    $newIp = (string)($sessData['ip'] ?? '');
+                    $newDevice = (string)($sessData['dev'] ?? '');
+                }
+            }
+        }
+    } catch (\Throwable $e) {}
+}
+
 $dbman = $DB->get_manager();
 $tablename = 'local_cbt_kiosk_logs';
 if (!$dbman->table_exists($tablename)) {
-    echo json_encode(['status' => 'ok', 'locked' => false]);
+    echo json_encode([
+        'status'              => 'ok',
+        'locked'              => false,
+        'multi_device_kicked' => $multiDeviceKicked,
+        'new_ip'              => $newIp,
+        'new_device'          => $newDevice,
+    ]);
     exit;
 }
 
@@ -40,17 +73,26 @@ $lastLog = $DB->get_record_sql(
 );
 
 if (!$lastLog) {
-    echo json_encode(['status' => 'ok', 'locked' => false]);
+    echo json_encode([
+        'status'              => 'ok',
+        'locked'              => false,
+        'multi_device_kicked' => $multiDeviceKicked,
+        'new_ip'              => $newIp,
+        'new_device'          => $newDevice,
+    ]);
     exit;
 }
 
 // If the latest logged action is 'unlocked' or 'remote_unlocked', student is unlocked!
 if (in_array($lastLog->action, ['unlocked', 'remote_unlocked'], true)) {
     echo json_encode([
-        'status'  => 'ok',
-        'locked'  => false,
-        'action'  => $lastLog->action,
-        'message' => 'Ujian telah dibuka kembali oleh Pengawas.'
+        'status'              => 'ok',
+        'locked'              => false,
+        'action'              => $lastLog->action,
+        'message'             => 'Ujian telah dibuka kembali oleh Pengawas.',
+        'multi_device_kicked' => $multiDeviceKicked,
+        'new_ip'              => $newIp,
+        'new_device'          => $newDevice,
     ]);
     exit;
 }
@@ -58,17 +100,23 @@ if (in_array($lastLog->action, ['unlocked', 'remote_unlocked'], true)) {
 // If latest action is 'locked', student is still locked
 if ($lastLog->action === 'locked') {
     echo json_encode([
-        'status' => 'ok',
-        'locked' => true,
-        'action' => 'locked'
+        'status'              => 'ok',
+        'locked'              => true,
+        'action'              => 'locked',
+        'multi_device_kicked' => $multiDeviceKicked,
+        'new_ip'              => $newIp,
+        'new_device'          => $newDevice,
     ]);
     exit;
 }
 
-// Any other action (warning_1, warning_2) means not locked
+// Any other action (warning_1, warning_2, multi_device) means not locked unless kicked
 echo json_encode([
-    'status' => 'ok',
-    'locked' => false,
-    'action' => $lastLog->action
+    'status'              => 'ok',
+    'locked'              => false,
+    'action'              => $lastLog->action,
+    'multi_device_kicked' => $multiDeviceKicked,
+    'new_ip'              => $newIp,
+    'new_device'          => $newDevice,
 ]);
 

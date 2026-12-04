@@ -269,6 +269,78 @@ function local_cbt_kiosk_get_watermark_config(): array {
 }
 
 /**
+ * Deteksi 1 akun = 1 perangkat aktif. Jika username sama login dari IP/perangkat berbeda
+ * dalam 30 menit terakhir, catat log 'multi_device' agar muncul di Monitoring Live
+ * dan perbarui sesi aktif sehingga sesi lama otomatis terkunci.
+ */
+function local_cbt_kiosk_check_single_device(int $quizid, int $attemptid): void {
+    global $DB, $USER;
+
+    if ($quizid <= 0 || empty($USER->id)) {
+        return;
+    }
+
+    try {
+        $sidHash = md5(session_id() ?: ($USER->id . '_' . getremoteaddr()));
+        $ip      = getremoteaddr();
+        $ua      = $_SERVER['HTTP_USER_AGENT'] ?? '';
+        $uaHash  = md5($ua);
+        $isMob   = (bool)preg_match('/(android|iphone|ipad|ipod|mobile|phone|tablet)/i', $ua);
+        $devType = $isMob ? 'HP/Mobile' : 'PC/Desktop';
+        $now     = time();
+
+        $sessKey = 'sess_' . (int)$USER->id . '_' . $quizid;
+        $existing = $DB->get_record('config_plugins', [
+            'plugin' => 'local_cbt_kiosk',
+            'name'   => $sessKey
+        ]);
+
+        if ($existing && !empty($existing->value)) {
+            $prev = json_decode((string)$existing->value, true);
+            if (is_array($prev) && !empty($prev['sid']) && ($now - (int)($prev['ts'] ?? 0)) < 1800) {
+                $diffSid = ($prev['sid'] !== $sidHash);
+                $diffDev = (($prev['ip'] ?? '') !== $ip || ($prev['ua'] ?? '') !== $uaHash);
+                if ($diffSid && $diffDev) {
+                    $dbman = $DB->get_manager();
+                    if ($dbman->table_exists('local_cbt_kiosk_logs')) {
+                        $log = new \stdClass();
+                        $log->userid          = (int)$USER->id;
+                        $log->quizid          = (int)$quizid;
+                        $log->attemptid       = (int)$attemptid;
+                        $log->action          = 'multi_device';
+                        $log->violation_count = 1;
+                        $log->reason          = 'Login ganda! Perangkat 1: ' . ($prev['ip'] ?? '-') . ' (' . ($prev['dev'] ?? '-') . ') | Perangkat 2: ' . $ip . ' (' . $devType . ')';
+                        $log->device_type     = $devType;
+                        $log->ip_address      = $ip;
+                        $log->timecreated     = $now;
+                        $DB->insert_record('local_cbt_kiosk_logs', $log);
+                    }
+                }
+            }
+        }
+
+        $newVal = json_encode([
+            'sid' => $sidHash,
+            'ip'  => $ip,
+            'ua'  => $uaHash,
+            'dev' => $devType,
+            'ts'  => $now,
+        ]);
+
+        if ($existing) {
+            $existing->value = $newVal;
+            $DB->update_record('config_plugins', $existing);
+        } else {
+            $rec = new \stdClass();
+            $rec->plugin = 'local_cbt_kiosk';
+            $rec->name   = $sessKey;
+            $rec->value  = $newVal;
+            $DB->insert_record('config_plugins', $rec);
+        }
+    } catch (\Throwable $e) {}
+}
+
+/**
  * Hook before_footer: Injects anti-cheat tab-lockdown on quiz attempt pages.
  * Detects tab switching, minimizes, app blurring, and locks the quiz after 3 violations.
  * Fully optimized for both desktop and mobile phone (HP) browsers.
@@ -351,6 +423,11 @@ function local_cbt_kiosk_before_footer(): string {
         try {
             $quizid = (int)$DB->get_field('quiz_attempts', 'quiz', ['id' => $attemptid]);
         } catch (\Throwable $e) {}
+    }
+
+    // Deteksi 1 Akun = 1 Perangkat Aktif (Multi-Device / Anti-Joki)
+    if ($quizid > 0 && !empty($USER->id)) {
+        local_cbt_kiosk_check_single_device($quizid, $attemptid);
     }
 
     // Ambil status pelanggaran & kunci terbaru dari basis data server untuk siswa ini
@@ -804,6 +881,9 @@ function local_cbt_kiosk_render_anticheat(int $quizid, int $attemptid, string $p
     $privilegedFlag = $isPrivileged ? 'true' : 'false';
     $serverLockedFlag = $serverIsLocked ? 'true' : 'false';
 
+    // Dapatkan hash sesi aktif untuk pengecekan multi-perangkat
+    $sidHash = htmlspecialchars(md5(session_id() ?: ''), ENT_QUOTES, 'UTF-8');
+
     // Data Siswa & Jaringan untuk Watermark Anti-Foto & Anti-AI
     $wmCfg = local_cbt_kiosk_get_watermark_config();
     $wmEnabled = $wmCfg['enabled'];
@@ -1158,6 +1238,7 @@ input, textarea, select, [contenteditable="true"] {
 
     var currentQuizId    = {$quizid};
     var currentAttemptId = {$attemptid};
+    var currentSidHash   = '{$sidHash}';
     var masterProctorPin = '{$safeProctorPin}';
     var kioskBaseUrl     = '{$safeWwwroot}/local/cbt_kiosk';
     var isPrivileged     = {$privilegedFlag};
@@ -1510,6 +1591,38 @@ input, textarea, select, [contenteditable="true"] {
         lockExam(true);
     } else {
         updateBadge();
+    }
+
+    // Pantau sesi aktif setiap 15 detik (Deteksi Login Ganda / 2 Perangkat)
+    if (!isPrivileged && currentQuizId > 0 && currentSidHash) {
+        setInterval(function() {
+            if (isLocked) return;
+            var url = kioskBaseUrl + '/check_status.php?quizid=' + currentQuizId + '&sid=' + encodeURIComponent(currentSidHash) + '&t=' + Date.now();
+            if (window.fetch) {
+                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+                    .then(function(res) { return res.json(); })
+                    .then(function(data) {
+                        if (data && data.multi_device_kicked) {
+                            isLocked = true;
+                            sessionStorage.setItem(STORAGE_LOCKED, 'true');
+                            if (warnModal) warnModal.style.display = 'none';
+                            if (lockOverlay) {
+                                var descEl = lockOverlay.querySelector('p');
+                                if (descEl) {
+                                    descEl.innerHTML = '<strong style="color:#f87171">AKUN TERDETEKSI LOGIN DI PERANGKAT LAIN!</strong><br>Sesi ini dikunci otomatis karena akun Anda dibuka dari perangkat/IP lain (' + (data.new_ip || '-') + ' • ' + (data.new_device || '') + '). Hubungi Pengawas Ruangan.';
+                                }
+                                lockOverlay.style.display = 'flex';
+                                lockOverlay.scrollTop = 0;
+                            }
+                            document.body.classList.add('cbt-exam-locked');
+                            updateBadge();
+                            playBeep();
+                            startRemoteUnlockPoll();
+                        }
+                    })
+                    .catch(function() {});
+            }
+        }, 15000);
     }
 
     // Dismiss warning button
