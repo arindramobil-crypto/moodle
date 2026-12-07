@@ -90,16 +90,19 @@ function local_cbt_kiosk_after_config(): void {
                             $minMinutes = local_cbt_kiosk_get_min_finish_minutes();
                             if ($minMinutes > 0) {
                                 try {
-                                    $attempt = $DB->get_record('quiz_attempts', ['id' => $attemptid], 'id,timestart,preview,userid');
+                                    $attempt = $DB->get_record('quiz_attempts', ['id' => $attemptid], 'id,quiz,timestart,preview,userid');
                                     // Hanya blok jika attempt milik user ini dan bukan preview
                                     if ($attempt && empty($attempt->preview) && (int)$attempt->userid === (int)$USER->id) {
-                                        $elapsed = time() - (int)$attempt->timestart;
-                                        $minSeconds = $minMinutes * 60;
-                                        if ($elapsed < $minSeconds) {
-                                            $remaining = $minSeconds - $elapsed;
+                                        $mode       = local_cbt_kiosk_get_min_finish_mode();
+                                        $unlockTime = local_cbt_kiosk_get_unlock_timestamp_from_attempt($attempt, $minMinutes, $mode);
+                                        if ($unlockTime > 0 && time() < $unlockTime) {
+                                            $remaining  = $unlockTime - time();
                                             $remMinutes = (int)ceil($remaining / 60);
-                                            // Simpan pesan ke session agar tampil di summary page
-                                            $_SESSION['cbt_min_finish_warning'] = "Anda belum dapat menyelesaikan ujian! Ketentuan waktu minimal pengerjaan adalah {$minMinutes} menit. Sisa waktu sekitar {$remMinutes} menit lagi.";
+                                            if ($mode === 'remaining') {
+                                                $_SESSION['cbt_min_finish_warning'] = "Anda belum dapat menyelesaikan ujian! Tombol selesai baru aktif jika sisa waktu kurang dari {$minMinutes} menit (tunggu sekitar {$remMinutes} menit lagi).";
+                                            } else {
+                                                $_SESSION['cbt_min_finish_warning'] = "Anda belum dapat menyelesaikan ujian! Ketentuan waktu minimal pengerjaan adalah {$minMinutes} menit. Sisa waktu sekitar {$remMinutes} menit lagi.";
+                                            }
                                             $summaryUrl = new \moodle_url('/mod/quiz/summary.php', [
                                                 'attempt'   => $attemptid,
                                                 'cbt_early' => 1,
@@ -223,6 +226,62 @@ function local_cbt_kiosk_get_min_finish_minutes(): int {
     } catch (\Throwable $e) {}
 
     return 0;
+}
+
+/**
+ * Dapatkan mode aturan waktu selesai ('elapsed' atau 'remaining').
+ */
+function local_cbt_kiosk_get_min_finish_mode(): string {
+    global $DB;
+    try {
+        $val = $DB->get_field('config_plugins', 'value', [
+            'plugin' => 'local_cbt_kiosk',
+            'name'   => 'min_finish_mode'
+        ]);
+        if ($val === 'remaining' || $val === 'elapsed') {
+            return $val;
+        }
+    } catch (\Throwable $e) {}
+    return 'elapsed';
+}
+
+/**
+ * Hitung timestamp kapan tombol selesai boleh dibuka untuk suatu attempt.
+ */
+function local_cbt_kiosk_get_unlock_timestamp_from_attempt(object $attempt, int $minMinutes, string $mode): int {
+    global $DB;
+
+    if ($minMinutes <= 0 || empty($attempt->timestart)) {
+        return 0;
+    }
+
+    $timestart = (int)$attempt->timestart;
+    if ($mode === 'remaining') {
+        try {
+            $quiz = $DB->get_record('quiz', ['id' => (int)$attempt->quiz], 'id,timelimit,timeclose');
+            if (!$quiz) {
+                return 0;
+            }
+            $limitEnd = ((int)$quiz->timelimit > 0) ? ($timestart + (int)$quiz->timelimit) : 0;
+            $closeEnd = ((int)$quiz->timeclose > 0) ? (int)$quiz->timeclose : 0;
+
+            if ($limitEnd > 0 && $closeEnd > 0) {
+                $endTime = min($limitEnd, $closeEnd);
+            } elseif ($limitEnd > 0) {
+                $endTime = $limitEnd;
+            } elseif ($closeEnd > 0) {
+                $endTime = $closeEnd;
+            } else {
+                return 0;
+            }
+
+            return max($timestart, $endTime - ($minMinutes * 60));
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    return $timestart + ($minMinutes * 60);
 }
 
 /**
@@ -469,16 +528,19 @@ function local_cbt_kiosk_before_footer(): string {
     if (!$isPrivileged && $attemptid > 0) {
         $minFinishMinutes = local_cbt_kiosk_get_min_finish_minutes();
         if ($minFinishMinutes > 0) {
+            $minFinishMode    = local_cbt_kiosk_get_min_finish_mode();
             $remainingSeconds = 0;
             try {
-                $timestart = (int)$DB->get_field('quiz_attempts', 'timestart', ['id' => $attemptid]);
-                if ($timestart > 0) {
-                    $targetTime = $timestart + ($minFinishMinutes * 60);
-                    $remainingSeconds = max(0, $targetTime - time());
+                $attempt = $DB->get_record('quiz_attempts', ['id' => $attemptid], 'id,quiz,timestart');
+                if ($attempt) {
+                    $unlockTime = local_cbt_kiosk_get_unlock_timestamp_from_attempt($attempt, $minFinishMinutes, $minFinishMode);
+                    if ($unlockTime > 0) {
+                        $remainingSeconds = max(0, $unlockTime - time());
+                    }
                 }
             } catch (\Throwable $e) {}
 
-            $output .= local_cbt_kiosk_render_min_finish_lock($minFinishMinutes, $remainingSeconds);
+            $output .= local_cbt_kiosk_render_min_finish_lock($minFinishMinutes, $remainingSeconds, $minFinishMode);
         }
     }
 
@@ -492,13 +554,19 @@ function local_cbt_kiosk_before_footer(): string {
  * @param int $remainingSeconds Sisa detik sebelum tombol selesai diizinkan
  * @return string
  */
-function local_cbt_kiosk_render_min_finish_lock(int $minMinutes, int $remainingSeconds): string {
+function local_cbt_kiosk_render_min_finish_lock(int $minMinutes, int $remainingSeconds, string $mode = 'elapsed'): string {
     if ($minMinutes <= 0) {
         return '';
     }
 
     $minMinutesSafe = (int)$minMinutes;
     $remainingSecondsSafe = max(0, (int)$remainingSeconds);
+    $modeTitle = ($mode === 'remaining')
+        ? "Ketentuan Waktu Selesai: Sisa Waktu < {$minMinutesSafe} Menit"
+        : "Ketentuan Waktu Minimal: {$minMinutesSafe} Menit";
+    $modeDesc = ($mode === 'remaining')
+        ? "Sesuai tata tertib ujian, peserta <strong>belum dapat mengumpulkan ujian</strong> sebelum sisa waktu ujian tinggal kurang dari <strong>{$minMinutesSafe} menit</strong>."
+        : "Sesuai tata tertib ujian, peserta <strong>belum dapat mengumpulkan ujian</strong> sebelum waktu pengerjaan mencapai minimal <strong>{$minMinutesSafe} menit</strong>.";
 
     return <<<HTML
 <!-- ===== CBT KIOSK MINIMUM FINISH TIME LOCK ===== -->
@@ -700,10 +768,10 @@ function local_cbt_kiosk_render_min_finish_lock(int $minMinutes, int $remainingS
                     '<span style="font-size:28px;line-height:1">⏳</span>' +
                     '<div style="flex:1">' +
                         '<div style="font-weight:700;font-size:15px;color:#92400e;margin-bottom:4px">' +
-                            'Ketentuan Waktu Minimal: ' + minMinutes + ' Menit' +
+                            '{$modeTitle}' +
                         '</div>' +
                         '<div style="font-size:13px;color:#78350f;line-height:1.45">' +
-                            'Sesuai tata tertib ujian, peserta <strong>belum dapat mengumpulkan ujian</strong> sebelum waktu pengerjaan mencapai minimal <strong>' + minMinutes + ' menit</strong>.' +
+                            '{$modeDesc}' +
                         '</div>' +
                         '<div id="cbt-timer-row" style="margin-top:12px;display:inline-flex;align-items:center;gap:10px;background:#fef3c7;border:1px solid #fde68a;padding:8px 14px;border-radius:8px">' +
                             '<span style="font-size:13px;font-weight:600;color:#92400e">Tombol Selesai dapat ditekan dalam:</span>' +
