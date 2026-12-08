@@ -136,23 +136,12 @@ function local_cbt_kiosk_after_config(): void {
     }
 
     // Student user is navigating to a non-quiz, non-allowed page — enforce kiosk
-    // Find active quiz (quiz with non-empty password token from exam-admin)
+    // Find active quiz (token-protected OR no-token mode) for this student
     try {
-        $active_quizzes = $DB->get_records_sql(
-            "SELECT q.id, q.name, q.course, cm.id as cmid
-             FROM {quiz} q
-             JOIN {course_modules} cm ON cm.instance = q.id
-             JOIN {modules} m ON m.id = cm.module AND m.name = 'quiz'
-             WHERE q.password IS NOT NULL AND q.password != ''
-             AND cm.visible = 1
-             ORDER BY q.timemodified DESC"
-        );
-
-        foreach ($active_quizzes as $active_quiz) {
-            if (is_enrolled(\context_course::instance($active_quiz->course), $USER->id, '', true)) {
-                $url = new \moodle_url('/mod/quiz/view.php', ['id' => $active_quiz->cmid]);
-                redirect($url);
-            }
+        $active_quiz = local_cbt_kiosk_find_active_quiz_for_user((int)$USER->id);
+        if ($active_quiz) {
+            $url = new \moodle_url('/mod/quiz/view.php', ['id' => $active_quiz->cmid]);
+            redirect($url);
         }
     } catch (\Throwable $e) {
         // Fall through to waiting room
@@ -165,6 +154,82 @@ function local_cbt_kiosk_after_config(): void {
     if (strpos($rel, '/local/cbt_kiosk/') === false) {
         redirect($waiting_url);
     }
+}
+
+/**
+ * Find the first active quiz (either with token password, or open in 'no_token' mode)
+ * in which the given student user is enrolled.
+ */
+function local_cbt_kiosk_find_active_quiz_for_user(int $userid): ?object {
+    global $DB;
+
+    if ($userid <= 0) {
+        return null;
+    }
+
+    // 1. Check quizzes with active token password
+    try {
+        $active_quizzes = $DB->get_records_sql(
+            "SELECT q.id, q.name, q.course, cm.id as cmid
+             FROM {quiz} q
+             JOIN {course_modules} cm ON cm.instance = q.id
+             JOIN {modules} m ON m.id = cm.module AND m.name = 'quiz'
+             WHERE q.password IS NOT NULL AND q.password != ''
+             AND cm.visible = 1
+             ORDER BY q.timemodified DESC"
+        );
+        foreach ($active_quizzes as $q) {
+            if (is_enrolled(\context_course::instance($q->course), $userid, '', true)) {
+                return $q;
+            }
+        }
+    } catch (\Throwable $e) {}
+
+    // 2. Check No-Token mode if enabled from exam-admin
+    try {
+        $tokenMode = (string)$DB->get_field('config_plugins', 'value', [
+            'plugin' => 'local_cbt_kiosk',
+            'name'   => 'token_mode',
+        ]);
+        if ($tokenMode === 'no_token') {
+            $idsStr = (string)$DB->get_field('config_plugins', 'value', [
+                'plugin' => 'local_cbt_kiosk',
+                'name'   => 'no_token_quiz_ids',
+            ]);
+            $ids = array_values(array_filter(array_map('intval', explode(',', $idsStr))));
+            $now = time();
+
+            if (!empty($ids)) {
+                list($insql, $inparams) = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED, 'qid');
+                $sql = "SELECT q.id, q.name, q.course, cm.id as cmid
+                        FROM {quiz} q
+                        JOIN {course_modules} cm ON cm.instance = q.id
+                        JOIN {modules} m ON m.id = cm.module AND m.name = 'quiz'
+                        WHERE q.id $insql
+                        AND cm.visible = 1
+                        ORDER BY q.timemodified DESC";
+                $quizzes = $DB->get_records_sql($sql, $inparams);
+            } else {
+                $sql = "SELECT q.id, q.name, q.course, cm.id as cmid
+                        FROM {quiz} q
+                        JOIN {course_modules} cm ON cm.instance = q.id
+                        JOIN {modules} m ON m.id = cm.module AND m.name = 'quiz'
+                        WHERE cm.visible = 1
+                        AND (q.timeopen = 0 OR q.timeopen <= :now1)
+                        AND (q.timeclose = 0 OR q.timeclose >= :now2)
+                        ORDER BY q.timemodified DESC";
+                $quizzes = $DB->get_records_sql($sql, ['now1' => $now, 'now2' => $now]);
+            }
+
+            foreach ($quizzes as $q) {
+                if (is_enrolled(\context_course::instance($q->course), $userid, '', true)) {
+                    return $q;
+                }
+            }
+        }
+    } catch (\Throwable $e) {}
+
+    return null;
 }
 
 /**

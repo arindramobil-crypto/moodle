@@ -11,6 +11,7 @@
  */
 
 require_once('../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login(null, false);
 
 // If not a student, redirect to dashboard
@@ -18,22 +19,10 @@ if (is_siteadmin()) {
     redirect(new moodle_url('/'));
 }
 
-// Check if there is now an active quiz (token has been released by exam-admin)
-$active_quizzes = $DB->get_records_sql(
-    "SELECT q.id, q.name, q.course, cm.id as cmid
-     FROM {quiz} q
-     JOIN {course_modules} cm ON cm.instance = q.id
-     JOIN {modules} m ON m.id = cm.module AND m.name = 'quiz'
-     WHERE q.password IS NOT NULL AND q.password != ''
-     AND cm.visible = 1
-     ORDER BY q.timemodified DESC"
-);
-
-// Redirect immediately to the first active quiz in which the student is enrolled
-foreach ($active_quizzes as $active_quiz) {
-    if (is_enrolled(context_course::instance($active_quiz->course), $USER->id, '', true)) {
-        redirect(new moodle_url('/mod/quiz/view.php', ['id' => $active_quiz->cmid]));
-    }
+// Check if there is now an active quiz (with token OR no-token mode) for this student
+$active_quiz = local_cbt_kiosk_find_active_quiz_for_user((int)$USER->id);
+if ($active_quiz) {
+    redirect(new moodle_url('/mod/quiz/view.php', ['id' => $active_quiz->cmid]));
 }
 
 // No active quiz — show waiting page
