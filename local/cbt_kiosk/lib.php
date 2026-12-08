@@ -84,7 +84,7 @@ function local_cbt_kiosk_after_config(): void {
                                     ['uid' => $USER->id]
                                 );
                             }
-                        } catch (\Throwable $e) {}
+                        } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
                         if (!$isTeacher) {
                             $minMinutes = local_cbt_kiosk_get_min_finish_minutes();
@@ -111,7 +111,7 @@ function local_cbt_kiosk_after_config(): void {
                                             exit;
                                         }
                                     }
-                                } catch (\Throwable $e) {}
+                                } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
                             }
                         }
                     }
@@ -183,7 +183,7 @@ function local_cbt_kiosk_find_active_quiz_for_user(int $userid): ?object {
                 return $q;
             }
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     // 2. Check No-Token mode if enabled from exam-admin
     try {
@@ -227,7 +227,7 @@ function local_cbt_kiosk_find_active_quiz_for_user(int $userid): ?object {
                 }
             }
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     return null;
 }
@@ -249,7 +249,7 @@ function local_cbt_kiosk_get_proctor_pin(): string {
         if ($pin !== false && trim((string)$pin) !== '') {
             return strtoupper(trim((string)$pin));
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     // 2. Fallback: get_config bawaan Moodle
     try {
@@ -257,7 +257,7 @@ function local_cbt_kiosk_get_proctor_pin(): string {
         if (!empty($cfgPin)) {
             return strtoupper(trim((string)$cfgPin));
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     // 3. Fallback default
     return 'PROKTOR123';
@@ -280,7 +280,7 @@ function local_cbt_kiosk_get_min_finish_minutes(): int {
         if ($val !== false && is_numeric($val)) {
             return max(0, (int)$val);
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     // 2. Fallback: get_config bawaan Moodle
     try {
@@ -288,7 +288,7 @@ function local_cbt_kiosk_get_min_finish_minutes(): int {
         if ($cfgVal !== false && is_numeric($cfgVal)) {
             return max(0, (int)$cfgVal);
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     return 0;
 }
@@ -306,7 +306,7 @@ function local_cbt_kiosk_get_min_finish_mode(): string {
         if ($val === 'remaining' || $val === 'elapsed') {
             return $val;
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
     return 'elapsed';
 }
 
@@ -387,7 +387,7 @@ function local_cbt_kiosk_get_watermark_config(): array {
         if (isset($map['watermark_color']) && preg_match('/^#[0-9a-fA-F]{6}$/', trim($map['watermark_color']))) {
             $defaults['color'] = trim($map['watermark_color']);
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     return $defaults;
 }
@@ -461,7 +461,7 @@ function local_cbt_kiosk_check_single_device(int $quizid, int $attemptid): void 
             $rec->value  = $newVal;
             $DB->insert_record('config_plugins', $rec);
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 }
 
 /**
@@ -509,7 +509,7 @@ function local_cbt_kiosk_before_footer(): string {
             "SELECT ra.id FROM {role_assignments} ra WHERE ra.userid = :uid AND ra.roleid IN (1, 2, 3, 4)",
             ['uid' => $USER->id]
         );
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     $isPrivileged = ($isAdmin || $has_privilege);
 
@@ -526,7 +526,7 @@ function local_cbt_kiosk_before_footer(): string {
         if ($cm && !empty($cm->instance)) {
             $quizid = (int)$cm->instance;
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
     if (isset($_GET['attempt'])) {
         $attemptid = (int)$_GET['attempt'];
@@ -540,13 +540,13 @@ function local_cbt_kiosk_before_footer(): string {
             if ($isPreview === 1) {
                 return ''; // Pratinjau kuis tidak dikenakan anti-cheat
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
     }
 
     if ($quizid <= 0 && $attemptid > 0) {
         try {
             $quizid = (int)$DB->get_field('quiz_attempts', 'quiz', ['id' => $attemptid]);
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
     }
 
     // Deteksi 1 Akun = 1 Perangkat Aktif (Multi-Device / Anti-Joki)
@@ -580,7 +580,7 @@ function local_cbt_kiosk_before_footer(): string {
                     }
                 }
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
     }
 
     // Get Master Proctor Unlock PIN (separate from quiz token, direct DB query)
@@ -603,7 +603,7 @@ function local_cbt_kiosk_before_footer(): string {
                         $remainingSeconds = max(0, $unlockTime - time());
                     }
                 }
-            } catch (\Throwable $e) {}
+            } catch (\Throwable $e) { error_log('local_cbt_kiosk: ' . $e->getMessage()); }
 
             $output .= local_cbt_kiosk_render_min_finish_lock($minFinishMinutes, $remainingSeconds, $minFinishMode);
         }
@@ -1014,8 +1014,9 @@ function local_cbt_kiosk_render_anticheat(int $quizid, int $attemptid, string $p
     $privilegedFlag = $isPrivileged ? 'true' : 'false';
     $serverLockedFlag = $serverIsLocked ? 'true' : 'false';
 
-    // Dapatkan hash sesi aktif untuk pengecekan multi-perangkat
-    $sidHash = htmlspecialchars(md5(session_id() ?: ''), ENT_QUOTES, 'UTF-8');
+    // Dapatkan hash sesi aktif dan sesskey untuk pengecekan keamanan
+    $sidHash     = htmlspecialchars(md5(session_id() ?: ''), ENT_QUOTES, 'UTF-8');
+    $safeSesskey = htmlspecialchars(sesskey(), ENT_QUOTES, 'UTF-8');
 
     // Data Siswa & Jaringan untuk Watermark Anti-Foto & Anti-AI
     $wmCfg = local_cbt_kiosk_get_watermark_config();
@@ -1372,6 +1373,7 @@ input, textarea, select, [contenteditable="true"] {
     var currentQuizId    = {$quizid};
     var currentAttemptId = {$attemptid};
     var currentSidHash   = '{$sidHash}';
+    var currentSesskey   = '{$safeSesskey}';
     var masterProctorPin = '{$safeProctorPin}';
     var kioskBaseUrl     = '{$safeWwwroot}/local/cbt_kiosk';
     var isPrivileged     = {$privilegedFlag};
@@ -1609,7 +1611,8 @@ input, textarea, select, [contenteditable="true"] {
                 reason: reason || '',
                 quizid: currentQuizId,
                 attemptid: currentAttemptId,
-                pin: pin || ''
+                pin: pin || '',
+                sesskey: currentSesskey
             };
             if (window.fetch) {
                 fetch(logUrl, {
@@ -1625,32 +1628,44 @@ input, textarea, select, [contenteditable="true"] {
         } catch(e) {}
     }
 
+    function getPollingJitterMs() {
+        return 5000 + Math.floor(Math.random() * 5001); // 5 - 10 detik random jitter
+    }
+
     function startRemoteUnlockPoll() {
         if (remoteUnlockTimer || !currentQuizId) return;
-        // Cek status buka kunci jarak jauh (Remote Unlock) setiap 3.5 detik
-        remoteUnlockTimer = setInterval(function() {
-            if (!isLocked) {
-                stopRemoteUnlockPoll();
-                return;
-            }
-            var url = kioskBaseUrl + '/check_status.php?quizid=' + currentQuizId + '&t=' + Date.now();
-            if (window.fetch) {
-                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
-                    .then(function(res) { return res.json(); })
-                    .then(function(data) {
-                        if (data && data.status === 'ok' && data.locked === false) {
-                            stopRemoteUnlockPoll();
-                            unlockSuccess(data.message || 'Ujian telah dibuka kembali oleh Pengawas dari Dashboard.');
-                        }
-                    })
-                    .catch(function() {});
-            }
-        }, 3500);
+        function scheduleNextRemotePoll() {
+            remoteUnlockTimer = setTimeout(function() {
+                if (!isLocked) {
+                    stopRemoteUnlockPoll();
+                    return;
+                }
+                var url = kioskBaseUrl + '/check_status.php?quizid=' + currentQuizId + '&t=' + Date.now();
+                if (window.fetch) {
+                    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+                        .then(function(res) { return res.json(); })
+                        .then(function(data) {
+                            if (data && data.status === 'ok' && data.locked === false) {
+                                stopRemoteUnlockPoll();
+                                unlockSuccess(data.message || 'Ujian telah dibuka kembali oleh Pengawas dari Dashboard.');
+                                return;
+                            }
+                            if (isLocked) scheduleNextRemotePoll();
+                        })
+                        .catch(function() {
+                            if (isLocked) scheduleNextRemotePoll();
+                        });
+                } else if (isLocked) {
+                    scheduleNextRemotePoll();
+                }
+            }, 3500 + getPollingJitterMs());
+        }
+        scheduleNextRemotePoll();
     }
 
     function stopRemoteUnlockPoll() {
         if (remoteUnlockTimer) {
-            clearInterval(remoteUnlockTimer);
+            clearTimeout(remoteUnlockTimer);
             remoteUnlockTimer = null;
         }
     }
@@ -1726,36 +1741,46 @@ input, textarea, select, [contenteditable="true"] {
         updateBadge();
     }
 
-    // Pantau sesi aktif setiap 15 detik (Deteksi Login Ganda / 2 Perangkat)
+    // Pantau sesi aktif setiap 15 detik + random jitter 5-10 detik (Deteksi Login Ganda / 2 Perangkat)
     if (!isPrivileged && currentQuizId > 0 && currentSidHash) {
-        setInterval(function() {
-            if (isLocked) return;
-            var url = kioskBaseUrl + '/check_status.php?quizid=' + currentQuizId + '&sid=' + encodeURIComponent(currentSidHash) + '&t=' + Date.now();
-            if (window.fetch) {
-                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
-                    .then(function(res) { return res.json(); })
-                    .then(function(data) {
-                        if (data && data.multi_device_kicked) {
-                            isLocked = true;
-                            sessionStorage.setItem(STORAGE_LOCKED, 'true');
-                            if (warnModal) warnModal.style.display = 'none';
-                            if (lockOverlay) {
-                                var descEl = lockOverlay.querySelector('p');
-                                if (descEl) {
-                                    descEl.innerHTML = '<strong style="color:#f87171">AKUN TERDETEKSI LOGIN DI PERANGKAT LAIN!</strong><br>Sesi ini dikunci otomatis karena akun Anda dibuka dari perangkat/IP lain (' + (data.new_ip || '-') + ' • ' + (data.new_device || '') + '). Hubungi Pengawas Ruangan.';
+        (function scheduleSessionGuardPoll() {
+            setTimeout(function() {
+                if (isLocked) {
+                    scheduleSessionGuardPoll();
+                    return;
+                }
+                var url = kioskBaseUrl + '/check_status.php?quizid=' + currentQuizId + '&sid=' + encodeURIComponent(currentSidHash) + '&t=' + Date.now();
+                if (window.fetch) {
+                    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+                        .then(function(res) { return res.json(); })
+                        .then(function(data) {
+                            if (data && data.multi_device_kicked) {
+                                isLocked = true;
+                                sessionStorage.setItem(STORAGE_LOCKED, 'true');
+                                if (warnModal) warnModal.style.display = 'none';
+                                if (lockOverlay) {
+                                    var descEl = lockOverlay.querySelector('p');
+                                    if (descEl) {
+                                        descEl.innerHTML = '<strong style="color:#f87171">AKUN TERDETEKSI LOGIN DI PERANGKAT LAIN!</strong><br>Sesi ini dikunci otomatis karena akun Anda dibuka dari perangkat/IP lain (' + (data.new_ip || '-') + ' • ' + (data.new_device || '') + '). Hubungi Pengawas Ruangan.';
+                                    }
+                                    lockOverlay.style.display = 'flex';
+                                    lockOverlay.scrollTop = 0;
                                 }
-                                lockOverlay.style.display = 'flex';
-                                lockOverlay.scrollTop = 0;
+                                document.body.classList.add('cbt-exam-locked');
+                                updateBadge();
+                                playBeep();
+                                startRemoteUnlockPoll();
                             }
-                            document.body.classList.add('cbt-exam-locked');
-                            updateBadge();
-                            playBeep();
-                            startRemoteUnlockPoll();
-                        }
-                    })
-                    .catch(function() {});
-            }
-        }, 15000);
+                        })
+                        .catch(function() {})
+                        .finally(function() {
+                            scheduleSessionGuardPoll();
+                        });
+                } else {
+                    scheduleSessionGuardPoll();
+                }
+            }, 15000 + getPollingJitterMs());
+        })();
     }
 
     // Dismiss warning button
@@ -1872,7 +1897,8 @@ input, textarea, select, [contenteditable="true"] {
                 quizid: currentQuizId,
                 attemptid: currentAttemptId,
                 pin: entered,
-                violation_count: MAX_VIOLATIONS
+                violation_count: MAX_VIOLATIONS,
+                sesskey: currentSesskey
             })
         }).then(function(res) {
             return res.json();

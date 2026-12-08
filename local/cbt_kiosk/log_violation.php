@@ -28,6 +28,12 @@ if (empty($data)) {
     $data = $_POST;
 }
 
+// Validate Moodle sesskey (support JSON body as well as standard POST/GET)
+if (empty($_POST['sesskey']) && empty($_GET['sesskey']) && !empty($data['sesskey'])) {
+    $_POST['sesskey'] = (string)$data['sesskey'];
+}
+require_sesskey();
+
 $action         = clean_param($data['action'] ?? '', PARAM_ALPHAEXT);
 $violationCount = clean_param($data['violation_count'] ?? 0, PARAM_INT);
 $reason         = clean_param($data['reason'] ?? '', PARAM_TEXT);
@@ -66,6 +72,22 @@ if (!$dbman->table_exists($tablename)) {
 if ($action === 'unlocked') {
     require_once(__DIR__ . '/lib.php');
 
+    // Rate-limiting: max 5 failed PIN attempts per 60 seconds per user
+    $rlKey = 'cbt_pin_fail_' . (int)$USER->id;
+    $now   = time();
+    $fails = isset($_SESSION[$rlKey]) && is_array($_SESSION[$rlKey]) ? $_SESSION[$rlKey] : [];
+    $fails = array_values(array_filter($fails, static function ($ts) use ($now) {
+        return ($now - (int)$ts) < 60;
+    }));
+    if (count($fails) >= 5) {
+        $_SESSION[$rlKey] = $fails;
+        echo json_encode([
+            'status'  => 'error',
+            'message' => 'Terlalu banyak percobaan PIN salah (maks. 5x). Silakan tunggu 1 menit sebelum mencoba lagi.'
+        ]);
+        exit;
+    }
+
     $customPin = function_exists('local_cbt_kiosk_get_proctor_pin')
         ? local_cbt_kiosk_get_proctor_pin()
         : 'PROKTOR123';
@@ -86,6 +108,8 @@ if ($action === 'unlocked') {
                 $quizToken = strtoupper(trim((string)$quiz->password));
                 // Tolak jika yang dimasukkan adalah token kuis dan bukan PIN proctor aktif
                 if ($enteredPin === $quizToken && !in_array($enteredPin, $validPins, true)) {
+                    $fails[] = $now;
+                    $_SESSION[$rlKey] = $fails;
                     echo json_encode([
                         'status'  => 'error',
                         'message' => 'Token soal tidak dapat digunakan untuk membuka kunci! Silakan minta Pengawas memasukkan PIN Pengawas.'
@@ -93,18 +117,25 @@ if ($action === 'unlocked') {
                     exit;
                 }
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            error_log('local_cbt_kiosk log_violation quiz check error: ' . $e->getMessage());
+        }
     }
 
     $isCorrect = in_array($enteredPin, $validPins, true);
 
     if (!$isCorrect) {
+        $fails[] = $now;
+        $_SESSION[$rlKey] = $fails;
+        $rem = max(0, 5 - count($fails));
         echo json_encode([
             'status'  => 'error',
-            'message' => 'PIN Pengawas salah! Silakan periksa kembali PIN Pengawas di Dashboard.'
+            'message' => 'PIN Pengawas salah! Sisa percobaan: ' . $rem . 'x.'
         ]);
         exit;
     }
+
+    unset($_SESSION[$rlKey]);
 
     // Record unlocked log
     $log = new stdClass();

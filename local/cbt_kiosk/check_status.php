@@ -17,6 +17,9 @@ if (!isloggedin() || isguestuser()) {
     exit;
 }
 
+// Release PHP session lock immediately so concurrent polling does not block other Moodle requests.
+\core\session\manager::write_close();
+
 $quizid = optional_param('quizid', 0, PARAM_INT);
 $sid    = optional_param('sid', '', PARAM_ALPHANUMEXT);
 if ($quizid <= 0) {
